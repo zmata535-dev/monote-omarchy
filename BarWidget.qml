@@ -14,6 +14,7 @@ BarWidget {
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
     property bool popupOpen: false
+    property bool panelOnRight: true
     property bool noteOpen: false
     property bool editingNote: false
     property bool hostEditing: false
@@ -191,6 +192,10 @@ BarWidget {
         if (!note) return
         Quickshell.execDetached(["bash", "-c", "printf '%s' \"$1\" | wl-copy", "monote-copy", String(note.text || "")])
         setStatus("status.copied")
+    }
+    function openOtherSide() {
+        if (popupOpen) panelOnRight = !panelOnRight
+        popupOpen = true
     }
     function invokeSync(mode) {
         if (busy) { setStatus("status.busy"); return }
@@ -371,6 +376,8 @@ BarWidget {
     IpcHandler {
         target: "monote"
         function open(): void { root.popupOpen = true }
+        function close(): void { root.close() }
+        function openOtherSide(): void { root.openOtherSide() }
         function toggle(): string {
             if (root.popupOpen) root.close()
             else root.popupOpen = true
@@ -536,9 +543,21 @@ BarWidget {
         }
     }
 
+    // KeyboardPanel follows its anchor along the bar. This anchor puts the
+    // panel at the screen's left edge while keeping it on the bar's window.
+    Item {
+        id: sideAnchor
+        parent: root.QsWindow.window ? root.QsWindow.window.contentItem : root
+        width: root.width
+        height: root.height
+        visible: false
+        x: root.panelOnRight || !root.QsWindow.window ? root.mapToItem(parent, 0, 0).x : 0
+        y: root.mapToItem(parent, 0, 0).y
+    }
+
     KeyboardPanel {
         id: popup
-        anchorItem: root
+        anchorItem: root.panelOnRight ? root : sideAnchor
         bar: root.bar
         owner: popupOwner
         open: root.popupOpen
