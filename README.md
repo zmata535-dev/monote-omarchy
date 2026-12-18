@@ -15,7 +15,7 @@ The manifest defaults to the right side of the bar. Press **Super+M** to open Mo
 ## Update
 
 ```sh
-omarchy plugin update omarchy-monote
+omarchy plugin update monote
 ```
 
 The About panel shows the installed version and checks GitHub release metadata for updates. The plugin uses Python 3’s standard library helper for LAN discovery and HTTP sync.
