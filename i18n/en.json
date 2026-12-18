@@ -1,5 +1,13 @@
 {
   "title": "Monote",
+  "about": "About",
+  "about.version": "Monote · Version %1",
+  "check_updates": "Check for updates",
+  "open_release": "Open release page",
+  "status.checking_updates": "Checking for updates…",
+  "status.update_available": "Version %1 is available.",
+  "status.up_to_date": "You have the latest version (%1).",
+  "status.update_failed": "Could not check for updates.",
   "server.placeholder": "Monote Server IP",
   "server.short_placeholder": "Server IP",
   "discover": "Discover",

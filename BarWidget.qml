@@ -19,6 +19,8 @@ BarWidget {
     property bool hostEditing: false
     property bool inputYielded: true
     property bool colorPickerOpen: false
+    property bool aboutOpen: false
+    property bool updateAvailable: false
     property string editOriginal: ""
     property double editOriginalUpdatedAt: 0
     property string editOriginalUpdatedBy: ""
@@ -207,6 +209,23 @@ BarWidget {
         }
         syncProcess.command = args
         syncProcess.running = true
+    }
+    function checkForUpdates() {
+        setStatus("status.checking_updates")
+        updateProcess.command = ["python3", helperPath, "check-update"]
+        updateProcess.running = true
+    }
+    function onUpdateResult(raw, exitCode) {
+        var result = safeParse(raw, null)
+        if (exitCode !== 0 || !result || !result.ok) {
+            statusKey = ""
+            status = result && result.error ? result.error : strings.t("status.update_failed")
+            return
+        }
+        updateAvailable = result.update_available === true
+        statusKey = ""
+        status = updateAvailable ? strings.t("status.update_available").replace("%1", result.latest)
+                                 : strings.t("status.up_to_date").replace("%1", result.current)
     }
     function onSyncResult(raw, exitCode) {
         busy = false
@@ -496,6 +515,12 @@ BarWidget {
         }
         onExited: function(exitCode) { root.onSyncResult(String(syncOutput.text || ""), exitCode) }
     }
+    Process {
+        id: updateProcess
+        running: false
+        stdout: StdioCollector { id: updateOutput; waitForEnd: true }
+        onExited: function(exitCode) { root.onUpdateResult(String(updateOutput.text || ""), exitCode) }
+    }
 
     WidgetButton {
         id: button
@@ -616,6 +641,15 @@ BarWidget {
                 }
                 NoteButton {
                     visible: !root.noteOpen
+                    text: "󰋽"
+                    fontSize: Style.font.title
+                    Layout.preferredWidth: Style.space(26)
+                    Layout.preferredHeight: Style.space(25)
+                    ToolTip.text: strings.t("about")
+                    onClicked: root.aboutOpen = !root.aboutOpen
+                }
+                NoteButton {
+                    visible: !root.noteOpen
                     Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                     Layout.preferredWidth: Style.space(26)
                     Layout.preferredHeight: Style.space(25)
@@ -623,6 +657,47 @@ BarWidget {
                     text: "×"
                     ToolTip.text: strings.t("close")
                     onClicked: root.close()
+                }
+            }
+
+            Rectangle {
+                width: parent.width
+                visible: root.aboutOpen && !root.noteOpen
+                radius: Style.spacing.labelGap
+                color: Commons.Color.menu.selectedBackground
+                border.width: 1
+                border.color: Commons.Color.accent
+                height: aboutColumn.implicitHeight + Style.space(16)
+                Column {
+                    id: aboutColumn
+                    anchors.fill: parent
+                    anchors.margins: Style.space(8)
+                    spacing: Style.space(6)
+                    Text {
+                        textFormat: Text.PlainText
+                        text: strings.t("about.version").replace("%1", "1.1.0")
+                        color: Commons.Color.popups.text
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.body
+                    }
+                    RowLayout {
+                        width: parent.width
+                        NoteButton {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Style.space(28)
+                            fontSize: Style.font.caption
+                            text: strings.t("check_updates")
+                            enabled: !updateProcess.running
+                            onClicked: root.checkForUpdates()
+                        }
+                        NoteButton {
+                            visible: root.updateAvailable
+                            Layout.preferredHeight: Style.space(28)
+                            fontSize: Style.font.caption
+                            text: strings.t("open_release")
+                            onClicked: Quickshell.execDetached(["xdg-open", "https://github.com/zmata535-dev/Monote/releases/latest"])
+                        }
+                    }
                 }
             }
 

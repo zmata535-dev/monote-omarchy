@@ -16,6 +16,8 @@ from pathlib import Path
 DISCOVERY_PORT = 45454
 DEFAULT_HTTP_PORT = 45455
 MAX_RESPONSE = 2_000_000
+APP_VERSION = "1.1.0"
+RELEASES_API = "https://api.github.com/repos/zmata535-dev/Monote/releases/latest"
 
 
 def paths():
@@ -228,6 +230,18 @@ def run(args):
         settings = read_json(settings_path, {})
         return packet(notes, settings)
     mode = args[0]
+    if mode == "check-update":
+        req = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "Monote"})
+        with urllib.request.urlopen(req, timeout=6) as response:
+            release = json.loads(response.read(65536).decode("utf-8"))
+        latest = str(release.get("tag_name", "")).lstrip("v")
+        if not re.fullmatch(r"\d+(?:\.\d+){1,3}", latest):
+            raise RuntimeError("GitHub returned an invalid release version.")
+        local = tuple(int(part) for part in APP_VERSION.split("."))
+        remote = tuple(int(part) for part in latest.split("."))
+        width = max(len(local), len(remote))
+        newer = (remote + (0,) * (width - len(remote))) > (local + (0,) * (width - len(local)))
+        return {"ok": True, "mode": mode, "current": APP_VERSION, "latest": latest, "update_available": newer}
     if mode == "discover":
         return discover()
     if mode not in ("connect", "refresh", "pull", "push") or len(args) < 3:
