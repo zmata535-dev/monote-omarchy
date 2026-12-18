@@ -194,8 +194,21 @@ BarWidget {
         setStatus("status.copied")
     }
     function openOtherSide() {
-        if (popupOpen) panelOnRight = !panelOnRight
-        popupOpen = true
+        if (!popupOpen) {
+            popupOpen = true
+            return
+        }
+
+        sideMoveAnimation.stop()
+        var currentCard = Qt.rect(
+            popup.morphed(popup.morphFrom.x, popup.cardOrigin.x),
+            popup.morphed(popup.morphFrom.y, popup.cardOrigin.y),
+            popup.morphed(popup.morphFrom.width, popup.contentWidth),
+            popup.morphed(popup.morphFrom.height, popup.drawnHeight))
+        popup.morphFrom = currentCard
+        popup.morph = 0
+        panelOnRight = !panelOnRight
+        sideMoveAnimation.start()
     }
     function invokeSync(mode) {
         if (busy) { setStatus("status.busy"); return }
@@ -619,6 +632,7 @@ BarWidget {
                             root.hostEditing = true
                             Qt.callLater(function() { hostInput.forceActiveFocus() })
                         }
+
                     }
                 }
                 NoteButton {
@@ -1162,6 +1176,19 @@ BarWidget {
                 }
             }
         }
+    }
+
+    // Match QNote's eased slide when moving an already-open panel to the
+    // opposite side. KeyboardPanel uses this morph to interpolate its card.
+    NumberAnimation {
+        id: sideMoveAnimation
+        target: popup
+        property: "morph"
+        from: 0
+        to: 1
+        duration: Style.duration(220)
+        easing.type: Easing.Bezier
+        easing.bezierCurve: Style.easeOut
     }
 
     Component.onCompleted: initProcess.running = true
