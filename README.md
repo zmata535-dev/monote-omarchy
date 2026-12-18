@@ -4,7 +4,7 @@ Sticky notes for the Omarchy bar, with optional sync to Monote Server. Notes and
 
 ## Install
 
-Use Omarchy's plugin manager to install, enable, and place the widget:
+Use Omarchy’s plugin manager to install, enable, and place the widget:
 
 ```sh
 omarchy plugin add https://github.com/zmata535-dev/Monote-Omarchy.git --enable
@@ -15,7 +15,7 @@ The manifest defaults to the right side of the bar. Press **Super+M** to open Mo
 ## Update
 
 ```sh
-omarchy plugin update zm-monote
+omarchy plugin update omarchy-monote
 ```
 
-The plugin uses Python 3's standard library helper for LAN discovery and HTTP sync.
+The plugin uses Python 3’s standard library helper for LAN discovery and HTTP sync.

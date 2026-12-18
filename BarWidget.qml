@@ -10,7 +10,7 @@ import qs.Ui
 BarWidget {
     id: root
 
-    moduleName: "zm-monote"
+    moduleName: "omarchy-monote"
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
     property bool popupOpen: false
@@ -348,7 +348,7 @@ BarWidget {
     }
 
     IpcHandler {
-        target: "zm-monote"
+        target: "omarchy-monote"
         function open(): void { root.popupOpen = true }
         function toggle(): string {
             if (root.popupOpen) root.close()
