@@ -49,14 +49,16 @@ BarWidget {
     Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
     component NoteButton: Button {
+        id: control
+        property bool selected: false
         horizontalPadding: 0
         verticalPadding: 0
         background: Rectangle {
             radius: 8
             antialiasing: true
-            color: !parent.enabled ? "#111620" : (parent.hovered || parent.selected ? "#273650" : "#161d2a")
+            color: !control.enabled ? "#111620" : (control.hovered || control.selected ? "#273650" : "#161d2a")
             border.width: 1
-            border.color: !parent.enabled ? "#2b3547" : (parent.hovered || parent.selected ? "#abc7ff" : "#56688a")
+            border.color: !control.enabled ? "#2b3547" : (control.hovered || control.selected ? "#abc7ff" : "#56688a")
         }
     }
 
