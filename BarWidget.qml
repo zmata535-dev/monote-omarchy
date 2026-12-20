@@ -74,6 +74,13 @@ BarWidget {
         statusKey = key
         statusArg = arg === undefined ? "" : String(arg)
         status = ""
+        var note = currentNote()
+        if (note && noteOpen) {
+            note.sync_status_key = key
+            note.sync_status_arg = statusArg
+            notes = notes.slice()
+            saveNotes()
+        }
     }
 
     function safeParse(raw, fallback) {
@@ -92,8 +99,8 @@ BarWidget {
     function syncHostInput() {
         if (hostInput.text !== root.host) hostInput.text = root.host
     }
-    readonly property color currentNoteColor: currentNote() && currentNote().color ? currentNote().color : palette[1]
-    readonly property color currentNoteTextColor: Qt.rgba(1 - currentNoteColor.r, 1 - currentNoteColor.g, 1 - currentNoteColor.b, 1)
+    readonly property color currentNoteColor: noteColorFor(currentNote() ? currentNote().color : palette[1])
+    readonly property color currentNoteTextColor: contrastTextColor(currentNoteColor)
     readonly property bool currentNoteHasMarker: !!currentNote() && currentNote().marker_line !== undefined && currentNote().marker_line !== null
     function markerPosition() {
         if (!currentNoteHasMarker) return 0
@@ -107,16 +114,28 @@ BarWidget {
         return start
     }
     function invertedColor(value) {
+        return contrastTextColor(value)
+    }
+    function noteColorFor(value) {
         var color = Qt.color(value)
-        return Qt.rgba(1 - color.r, 1 - color.g, 1 - color.b, 1)
+        return color.valid ? color : Qt.color(palette[1])
+    }
+    function contrastTextColor(value) {
+        var color = noteColorFor(value)
+        function linear(channel) {
+            return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)
+        }
+        var luminance = 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        return luminance > 0.179 ? "#111318" : "#FFFFFF"
     }
     function visibleNotes() {
-        return notes.filter(function(note) { return !note.deleted }).sort(function(a, b) {
+        return notes.filter(function(note) { return !note.deleted || note.delete_requested === true }).sort(function(a, b) {
             var pinnedOrder = Number(b.pinned === true) - Number(a.pinned === true)
             return pinnedOrder || Number(b.updated_at || 0) - Number(a.updated_at || 0)
         })
     }
     function setEditMode(enabled) {
+        if (enabled && currentNote() && currentNote().delete_requested === true) return
         editingNote = enabled
         inputYielded = !enabled
         if (!enabled) return
@@ -134,6 +153,8 @@ BarWidget {
         editOriginalUpdatedAt = note.updated_at
         editOriginalUpdatedBy = note.updated_by
         noteOpen = true
+        note.sync_status_key = "status.sync_hint"
+        note.sync_status_arg = ""
         syncEditorText()
         setEditMode(true)
         colorPickerOpen = false
@@ -147,6 +168,10 @@ BarWidget {
         }
         if (!found) return
         noteOpen = true
+        if (!notes[i].sync_status_key) {
+            notes[i].sync_status_key = "status.sync_hint"
+            notes = notes.slice()
+        }
         syncEditorText()
         setEditMode(false)
         colorPickerOpen = false
@@ -200,16 +225,16 @@ BarWidget {
         colorPickerOpen = false
     }
     function deleteCurrent() {
-        if (!notes.length) return
-        notes.splice(selectedIndex, 1)
-        selectedIndex = Math.max(0, Math.min(selectedIndex, notes.length - 1))
+        if (editingNote) saveEdit()
+        var note = currentNote()
+        if (!note || note.delete_requested === true) return
+        note.deleted = true
+        note.delete_requested = true
+        note.updated_at = Date.now()
+        note.updated_by = "quickshell:" + Quickshell.env("HOSTNAME")
         notes = notes.slice()
         saveNotes()
-        noteOpen = false
-        syncEditorText()
-        setEditMode(false)
-        colorPickerOpen = false
-        setStatus("status.deleted_local")
+        setStatus("status.delete_request_ready")
     }
     function copyCurrentNote() {
         var note = currentNote()
@@ -321,13 +346,30 @@ BarWidget {
                 setEditMode(false)
                 saveNotes()
                 setStatus("status.deleted_server")
+            } else if (!canonical && notes.some(function(item) { return item.id === result.id && item.delete_requested === true })) {
+                notes = notes.filter(function(item) { return item.id !== result.id })
+                selectedIndex = Math.max(0, Math.min(selectedIndex, notes.length - 1))
+                noteOpen = false
+                syncEditorText()
+                setEditMode(false)
+                saveNotes()
+                setStatus("status.delete_before_accept")
             } else {
                 saveNotes()
                 setStatus("status.push_pending")
             }
         } else {
             var found = (result.notes || []).find(function(item) { return item.id === result.id })
-            if (!found) setStatus("status.no_server_copy")
+            if (!found && currentNote() && currentNote().delete_requested === true) {
+                var missingId = currentNote().id
+                notes = notes.filter(function(item) { return item.id !== missingId })
+                selectedIndex = Math.max(0, Math.min(selectedIndex, notes.length - 1))
+                noteOpen = false
+                setEditMode(false)
+                syncEditorText()
+                saveNotes()
+                setStatus("status.delete_before_accept")
+            } else if (!found) setStatus("status.no_server_copy")
             else if (found.deleted) {
                 notes = notes.filter(function(item) { return item.id !== found.id })
                 selectedIndex = Math.max(0, Math.min(selectedIndex, notes.length - 1))
@@ -376,13 +418,41 @@ BarWidget {
     }
     function applyRefresh(remoteNotes) {
         var byId = {}
+        var serverIds = {}
+        var openId = root.currentNote() && root.noteOpen ? root.currentNote().id : ""
         for (var i = 0; i < notes.length; i++) byId[notes[i].id] = notes[i]
+        for (var i = 0; i < remoteNotes.length; i++) serverIds[remoteNotes[i].id] = true
+        var missingRequests = notes.filter(function(note) { return note.delete_requested === true && !serverIds[note.id] })
+        if (missingRequests.length) {
+            notes = notes.filter(function(note) { return !(note.delete_requested === true && !serverIds[note.id]) })
+            if (missingRequests.some(function(note) { return note.id === openId })) {
+                noteOpen = false
+                setEditMode(false)
+                syncEditorText()
+            }
+            selectedIndex = Math.max(0, Math.min(selectedIndex, notes.length - 1))
+            saveNotes()
+        }
         var added = 0
+        var acceptedDeletes = 0
         var conflicts = []
         var additions = []
         for (var j = 0; j < remoteNotes.length; j++) {
             var remote = remoteNotes[j]
             var local = byId[remote.id]
+            if (local && local.delete_requested === true && remote.deleted === true) {
+                var wasOpen = root.currentNote() && root.currentNote().id === remote.id
+                notes = notes.filter(function(note) { return note.id !== remote.id })
+                acceptedDeletes++
+                delete byId[remote.id]
+                selectedIndex = Math.max(0, Math.min(selectedIndex, notes.length - 1))
+                if (wasOpen) {
+                    noteOpen = false
+                    setEditMode(false)
+                    syncEditorText()
+                }
+                continue
+            }
             if (!local) {
                 if (!remote.deleted) { additions.push(remote); added++ }
             } else if (Number(local.updated_at || 0) !== Number(remote.updated_at || 0)) {
@@ -392,14 +462,14 @@ BarWidget {
         if (additions.length) {
             notes = additions.concat(notes)
             saveNotes()
-        }
+        } else if (acceptedDeletes) saveNotes()
         refreshAdded = added
         refreshReplaced = 0
         refreshKept = 0
         pendingConflicts = conflicts
         if (!conflicts.length) {
             statusKey = ""
-            status = added > 0 ? ("Refreshed: " + added + " added.") : strings.t("status.refreshed")
+            status = missingRequests.length ? "Unapproved deletion requests with no server copy were discarded." : (added > 0 ? ("Refreshed: " + added + " added.") : strings.t("status.refreshed"))
         }
     }
     function resolveConflict(replace) {
@@ -615,7 +685,7 @@ BarWidget {
 
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "monote"
-        WlrLayershell.keyboardFocus: visible && ((root.noteOpen && root.editingNote && !root.inputYielded) || (!root.noteOpen && root.hostEditing))
+        WlrLayershell.keyboardFocus: visible && ((root.noteOpen && ((root.editingNote && !root.inputYielded) || editor.contextMenuOpen)) || (!root.noteOpen && root.hostEditing))
             ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
         mask: Region { Region { item: card } }
 
@@ -796,7 +866,7 @@ BarWidget {
                     spacing: Style.space(6)
                     Text {
                         textFormat: Text.PlainText
-                        text: strings.t("about.version").replace("%1", "1.1.0")
+                        text: strings.t("about.version").replace("%1", "1.1.1")
                         color: Commons.Color.popups.text
                         font.family: Style.font.family
                         font.pixelSize: Style.font.body
@@ -906,7 +976,7 @@ BarWidget {
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
-                                    text: String(modelData.text || "").split("\n")[0] || strings.t("new_note")
+                                    text: (modelData.delete_requested === true ? "❌ " : "") + (String(modelData.text || "").split("\n")[0] || strings.t("new_note"))
                                     color: root.invertedColor(modelData.color || root.palette[1])
                                     font.family: Style.font.family
                                     font.pixelSize: Style.font.body
@@ -926,7 +996,7 @@ BarWidget {
                             Text {
                                 width: parent.width
                                 textFormat: Text.PlainText
-                                text: String(modelData.text || "").split("\n").slice(1).join("\n").trim() || strings.t("open_note_hint")
+                                text: modelData.delete_requested === true ? strings.t("status.delete_request_ready") : (String(modelData.text || "").split("\n").slice(1).join("\n").trim() || strings.t("open_note_hint"))
                                 color: Util.alpha(root.invertedColor(modelData.color || root.palette[1]), 0.8)
                                 font.family: Style.font.family
                                 font.pixelSize: Style.font.caption
@@ -1000,7 +1070,7 @@ BarWidget {
                     fontSize: root.toolbarGlyphSize
                     text: root.editingNote ? "󰄬" : "󰏫"
                     ToolTip.text: root.editingNote ? strings.t("save") : strings.t("edit")
-                    enabled: !!root.currentNote()
+                    enabled: !!root.currentNote() && root.currentNote().delete_requested !== true
                     onClicked: {
                         if (root.editingNote) root.saveEdit()
                         else {
@@ -1053,7 +1123,7 @@ BarWidget {
                     fontSize: root.toolbarGlyphSize
                     text: "󰃀"
                     ToolTip.text: strings.t("mark_line")
-                    enabled: !!root.currentNote()
+                    enabled: !!root.currentNote() && root.currentNote().delete_requested !== true
                     onClicked: {
                         var note = root.currentNote()
                         note.marker_line = editor.getText(0, editor.cursorPosition).split("\n").length - 1
@@ -1085,9 +1155,9 @@ BarWidget {
                         Qt.callLater(function() { editorFlickable.ensureVisible(editor.cursorRectangle) })
                     }
                 }
-                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "\u{F03D8}"; ToolTip.text: strings.t("color"); onClicked: root.colorPickerOpen = !root.colorPickerOpen }
-                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: root.currentNote() && root.currentNote().pinned === true ? "󰐄" : "󰐃"; selected: !!root.currentNote() && root.currentNote().pinned === true; ToolTip.text: root.currentNote() && root.currentNote().pinned === true ? strings.t("unpin") : strings.t("pin"); onClicked: root.toggleCurrentPin() }
-                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "󰆴"; ToolTip.text: strings.t("delete"); enabled: !!root.currentNote(); onClicked: root.deleteCurrent() }
+                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "\u{F03D8}"; ToolTip.text: strings.t("color"); enabled: !!root.currentNote() && root.currentNote().delete_requested !== true; onClicked: root.colorPickerOpen = !root.colorPickerOpen }
+                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: root.currentNote() && root.currentNote().pinned === true ? "󰐄" : "󰐃"; selected: !!root.currentNote() && root.currentNote().pinned === true; ToolTip.text: root.currentNote() && root.currentNote().pinned === true ? strings.t("unpin") : strings.t("pin"); enabled: !!root.currentNote() && root.currentNote().delete_requested !== true; onClicked: root.toggleCurrentPin() }
+                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "󰆴"; ToolTip.text: strings.t("delete"); enabled: !root.busy && !!root.currentNote() && root.currentNote().delete_requested !== true; onClicked: { root.deleteCurrent(); root.invokeSync("push") } }
                 NoteButton {
                     Layout.fillWidth: true
                     Layout.minimumWidth: Style.space(24)
@@ -1147,10 +1217,10 @@ BarWidget {
             Item {
                 id: editorFrame
                 width: parent.width
-                height: Math.min(Style.space(650), Math.max(Style.space(220), panelWindow.height - Style.space(300)))
+            height: Math.min(Style.space(900), Math.max(Style.space(220), panelWindow.height - Style.space(230)))
                 visible: root.noteOpen && !!root.currentNote()
                 clip: true
-                readonly property bool bodyOverflows: editor.contentHeight > editorFlickable.height + 1
+                readonly property bool textOverflows: editor.contentHeight > editorFlickable.height + 1
                 Rectangle {
                     anchors.fill: parent
                     radius: Style.spacing.labelGap
@@ -1182,6 +1252,7 @@ BarWidget {
                     }
                     TextArea.flickable: TextArea {
                         id: editor
+                        readonly property bool contextMenuOpen: editorContextMenu.visible
                         readOnly: !root.editingNote
                         wrapMode: TextEdit.Wrap
                         placeholderText: strings.t("editor.placeholder")
@@ -1198,7 +1269,58 @@ BarWidget {
                         background: null
                         onCursorRectangleChanged: editorFlickable.ensureVisible(cursorRectangle)
                         onTextChanged: if (root.editingNote) root.updateCurrentText(text)
+                        ContextMenu.menu: Menu {
+                            id: editorContextMenu
+                            MenuItem {
+                                text: "Cut"
+                                enabled: !editor.readOnly && editor.selectedText.length > 0
+                                onTriggered: { editor.forceActiveFocus(); editor.cut() }
+                            }
+                            MenuItem {
+                                text: "Copy"
+                                enabled: editor.selectedText.length > 0
+                                onTriggered: { editor.forceActiveFocus(); editor.copy() }
+                            }
+                            MenuItem {
+                                text: "Paste"
+                                enabled: !editor.readOnly
+                                onTriggered: { editor.forceActiveFocus(); editor.paste() }
+                            }
+                            MenuItem {
+                                text: "Select All"
+                                enabled: editor.length > 0
+                                onTriggered: { editor.forceActiveFocus(); editor.selectAll() }
+                            }
+                        }
                     }
+                }
+                NoteButton {
+                    z: 5
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: Style.space(3)
+                    anchors.bottomMargin: Style.space(8)
+                    width: Style.space(28)
+                    height: Style.space(28)
+                    fontSize: Style.font.body
+                    text: "↓"
+                    visible: editorFrame.textOverflows && editorFlickable.contentY + editorFlickable.height < editor.contentHeight - 1
+                    ToolTip.text: strings.t("scroll_down")
+                    onClicked: editorFlickable.contentY = Math.min(editor.contentHeight - editorFlickable.height, editorFlickable.contentY + Math.max(Style.space(80), editorFlickable.height * 0.75))
+                }
+                NoteButton {
+                    z: 5
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.leftMargin: Style.space(3)
+                    anchors.topMargin: Style.space(8)
+                    width: Style.space(28)
+                    height: Style.space(28)
+                    fontSize: Style.font.body
+                    text: "↑"
+                    visible: editorFrame.textOverflows && editorFlickable.contentY > 1
+                    ToolTip.text: strings.t("scroll_up")
+                    onClicked: editorFlickable.contentY = Math.max(0, editorFlickable.contentY - Math.max(Style.space(80), editorFlickable.height * 0.75))
                 }
                 Text {
                     id: markerArrow
@@ -1216,41 +1338,13 @@ BarWidget {
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
-                Rectangle {
-                    anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: Style.space(32)
-                    radius: Style.spacing.labelGap
-                    z: 3
-                    visible: editorFrame.bodyOverflows && editorFlickable.contentY + editorFlickable.height < editor.contentHeight - 1
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 0.45; color: Qt.rgba(0, 0, 0, 0.55) }
-                        GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.82) }
-                    }
-                }
-                Rectangle {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: Style.space(32)
-                    radius: Style.spacing.labelGap
-                    z: 3
-                    visible: editorFrame.bodyOverflows && editorFlickable.contentY > 1
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.82) }
-                        GradientStop { position: 0.55; color: Qt.rgba(0, 0, 0, 0.55) }
-                        GradientStop { position: 1.0; color: "transparent" }
-                    }
-                }
             }
 
 
 
             Rectangle {
                 width: parent.width
-                visible: root.status.length > 0 || root.statusKey.length > 0
+                visible: root.noteOpen ? !!(root.currentNote() && root.currentNote().sync_status_key) : (root.status.length > 0 || root.statusKey.length > 0)
                 radius: Style.spacing.labelGap
                 color: Commons.Color.menu.selectedBackground
                 height: statusText.implicitHeight + Style.space(12)
@@ -1261,9 +1355,9 @@ BarWidget {
                     anchors.fill: parent
                     anchors.margins: Style.space(6)
                     textFormat: Text.PlainText
-                    text: root.statusKey
-                          ? (root.statusArg.length ? strings.t(root.statusKey).arg(root.statusArg) : strings.t(root.statusKey))
-                          : root.status
+                    text: root.noteOpen && root.currentNote() && root.currentNote().sync_status_key
+                          ? (root.currentNote().sync_status_arg ? strings.t(root.currentNote().sync_status_key).arg(root.currentNote().sync_status_arg) : strings.t(root.currentNote().sync_status_key))
+                          : (root.statusKey ? (root.statusArg.length ? strings.t(root.statusKey).arg(root.statusArg) : strings.t(root.statusKey)) : root.status)
                     color: Commons.Color.popups.text
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption

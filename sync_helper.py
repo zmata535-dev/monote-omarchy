@@ -16,7 +16,7 @@ from pathlib import Path
 DISCOVERY_PORT = 45454
 DEFAULT_HTTP_PORT = 45455
 MAX_RESPONSE = 2_000_000
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 RELEASES_API = "https://api.github.com/repos/zmata535-dev/Monote/releases/latest"
 
 
@@ -42,13 +42,13 @@ def safe_notes(value):
             continue
         note_id = note.get("id")
         text = note.get("text", "")
-        color = note.get("color", "#554B68")
+        color = note.get("color", "#2A1A23")
         if not isinstance(note_id, str) or not note_id or len(note_id) > 128:
             continue
         if not isinstance(text, str) or len(text) > 50000:
             continue
         if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-            color = "#554B68"
+            color = "#2A1A23"
         try:
             raw_updated_at = int(note.get("updated_at") or 0)
         except (TypeError, ValueError):
