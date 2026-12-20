@@ -41,8 +41,8 @@ BarWidget {
     property bool busy: false
     readonly property real toolbarButtonHeight: Style.space(28)
     readonly property real toolbarGlyphSize: Style.font.title * 1.15
-    readonly property var palette: ["#24272D", "#555B63", "#332226", "#662B2B", "#70533F", "#6B5B1E", "#696139", "#254D32", "#3F6253", "#223A5E", "#3F536B", "#554B68", "#5A3842"]
-    readonly property var paletteNames: ["Charcoal", "Iron", "Raisin", "Burgundy", "Umber", "Ochre", "Olive", "Forest", "Sage", "Navy", "Steel", "Purple", "Wine"]
+    readonly property var palette: ["#1D222A", "#2A1A23", "#4A1D24", "#473020", "#453A10", "#173322", "#192D4A", "#322640", "#40202B"]
+    readonly property var paletteNames: ["Charcoal", "Raisin", "Burgundy", "Umber", "Ochre", "Forest", "Navy", "Purple", "Wine"]
     readonly property string dataDir: Quickshell.env("XDG_DATA_HOME") || (Quickshell.env("HOME") + "/.local/share")
     readonly property string storagePath: dataDir + "/Monote/notes.json"
     readonly property string settingsPath: dataDir + "/Monote/settings.json"
@@ -93,6 +93,23 @@ BarWidget {
         if (hostInput.text !== root.host) hostInput.text = root.host
     }
     readonly property color currentNoteColor: currentNote() && currentNote().color ? currentNote().color : palette[1]
+    readonly property color currentNoteTextColor: Qt.rgba(1 - currentNoteColor.r, 1 - currentNoteColor.g, 1 - currentNoteColor.b, 1)
+    readonly property bool currentNoteHasMarker: !!currentNote() && currentNote().marker_line !== undefined && currentNote().marker_line !== null
+    function markerPosition() {
+        if (!currentNoteHasMarker) return 0
+        var line = Math.max(0, Number(currentNote().marker_line) || 0)
+        var start = 0
+        for (var i = 0; i < line; i++) {
+            var newline = editor.text.indexOf("\n", start)
+            if (newline < 0) return editor.text.length
+            start = newline + 1
+        }
+        return start
+    }
+    function invertedColor(value) {
+        var color = Qt.color(value)
+        return Qt.rgba(1 - color.r, 1 - color.g, 1 - color.b, 1)
+    }
     function visibleNotes() {
         return notes.filter(function(note) { return !note.deleted }).sort(function(a, b) {
             var pinnedOrder = Number(b.pinned === true) - Number(a.pinned === true)
@@ -631,7 +648,7 @@ BarWidget {
         Rectangle {
             id: card
             width: Math.max(0, Math.min(480, panelWindow.width - 24) * 0.63)
-            height: Math.min((content.implicitHeight + 24) * 1.3, panelWindow.height - 48)
+            height: Math.min(content.implicitHeight + 24, panelWindow.height - 48)
             x: Math.min(panelWindow.cardX, Math.max(12, panelWindow.width - width - 12))
             y: (parent.height - height) / 2
             radius: 14
@@ -644,13 +661,15 @@ BarWidget {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
+                anchors.bottom: parent.bottom
                 anchors.margins: 12
-                spacing: Style.space(10)
+                spacing: root.noteOpen ? Style.space(4) : Style.space(10)
 
             ColumnLayout {
                 width: parent.width
                 spacing: Style.space(4)
                 Layout.topMargin: Style.space(2)
+                visible: !root.noteOpen
                 RowLayout {
                     Layout.fillWidth: true
                     Text {
@@ -888,7 +907,7 @@ BarWidget {
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
                                     text: String(modelData.text || "").split("\n")[0] || strings.t("new_note")
-                                    color: Commons.Color.menu.text
+                                    color: root.invertedColor(modelData.color || root.palette[1])
                                     font.family: Style.font.family
                                     font.pixelSize: Style.font.body
                                     font.bold: true
@@ -908,7 +927,7 @@ BarWidget {
                                 width: parent.width
                                 textFormat: Text.PlainText
                                 text: String(modelData.text || "").split("\n").slice(1).join("\n").trim() || strings.t("open_note_hint")
-                                color: Util.alpha(Commons.Color.menu.text, 0.8)
+                                color: Util.alpha(root.invertedColor(modelData.color || root.palette[1]), 0.8)
                                 font.family: Style.font.family
                                 font.pixelSize: Style.font.caption
                                 wrapMode: Text.Wrap
@@ -964,10 +983,10 @@ BarWidget {
                 width: parent.width
                 visible: root.noteOpen
                 Layout.topMargin: Style.space(2)
-                spacing: Style.space(3)
+                spacing: Style.space(1)
                 NoteButton {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Style.space(28)
+                    Layout.minimumWidth: Style.space(24)
                     Layout.preferredHeight: root.toolbarButtonHeight
                     fontSize: root.toolbarGlyphSize
                     text: "󰁍"
@@ -976,7 +995,7 @@ BarWidget {
                 }
                 NoteButton {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Style.space(28)
+                    Layout.minimumWidth: Style.space(24)
                     Layout.preferredHeight: root.toolbarButtonHeight
                     fontSize: root.toolbarGlyphSize
                     text: root.editingNote ? "󰄬" : "󰏫"
@@ -995,7 +1014,7 @@ BarWidget {
                 }
                 NoteButton {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Style.space(28)
+                    Layout.minimumWidth: Style.space(24)
                     Layout.preferredHeight: root.toolbarButtonHeight
                     fontSize: root.toolbarGlyphSize
                     text: "󰜺"
@@ -1016,7 +1035,7 @@ BarWidget {
                 }
                 NoteButton {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Style.space(28)
+                    Layout.minimumWidth: Style.space(24)
                     Layout.preferredHeight: root.toolbarButtonHeight
                     fontSize: root.toolbarGlyphSize
                     text: "󰆏"
@@ -1025,11 +1044,11 @@ BarWidget {
                     enabled: !!root.currentNote()
                     onClicked: root.copyCurrentNote()
                 }
-                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(28); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "󰕒"; ToolTip.text: strings.t("push"); enabled: !root.busy && !!root.currentNote(); onClicked: root.invokeSync("push") }
-                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(28); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "󰇚"; ToolTip.text: strings.t("pull"); enabled: !root.busy && !!root.currentNote(); onClicked: root.invokeSync("pull") }
+                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "󰕒"; ToolTip.text: strings.t("push"); enabled: !root.busy && !!root.currentNote(); onClicked: root.invokeSync("push") }
+                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "󰇚"; ToolTip.text: strings.t("pull"); enabled: !root.busy && !!root.currentNote(); onClicked: root.invokeSync("pull") }
                 NoteButton {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Style.space(28)
+                    Layout.minimumWidth: Style.space(24)
                     Layout.preferredHeight: root.toolbarButtonHeight
                     fontSize: root.toolbarGlyphSize
                     text: "󰃀"
@@ -1047,7 +1066,7 @@ BarWidget {
                 }
                 NoteButton {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Style.space(28)
+                    Layout.minimumWidth: Style.space(24)
                     Layout.preferredHeight: root.toolbarButtonHeight
                     fontSize: root.toolbarGlyphSize
                     text: "↧"
@@ -1066,12 +1085,12 @@ BarWidget {
                         Qt.callLater(function() { editorFlickable.ensureVisible(editor.cursorRectangle) })
                     }
                 }
-                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(28); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "\u{F03D8}"; ToolTip.text: strings.t("color"); onClicked: root.colorPickerOpen = !root.colorPickerOpen }
-                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(28); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: root.currentNote() && root.currentNote().pinned === true ? "󰐄" : "󰐃"; selected: !!root.currentNote() && root.currentNote().pinned === true; ToolTip.text: root.currentNote() && root.currentNote().pinned === true ? strings.t("unpin") : strings.t("pin"); onClicked: root.toggleCurrentPin() }
-                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(28); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "󰆴"; ToolTip.text: strings.t("delete"); enabled: !!root.currentNote(); onClicked: root.deleteCurrent() }
+                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "\u{F03D8}"; ToolTip.text: strings.t("color"); onClicked: root.colorPickerOpen = !root.colorPickerOpen }
+                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: root.currentNote() && root.currentNote().pinned === true ? "󰐄" : "󰐃"; selected: !!root.currentNote() && root.currentNote().pinned === true; ToolTip.text: root.currentNote() && root.currentNote().pinned === true ? strings.t("unpin") : strings.t("pin"); onClicked: root.toggleCurrentPin() }
+                NoteButton { Layout.fillWidth: true; Layout.minimumWidth: Style.space(24); Layout.preferredHeight: root.toolbarButtonHeight; fontSize: root.toolbarGlyphSize; text: "󰆴"; ToolTip.text: strings.t("delete"); enabled: !!root.currentNote(); onClicked: root.deleteCurrent() }
                 NoteButton {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: Style.space(28)
+                    Layout.minimumWidth: Style.space(24)
                     Layout.preferredHeight: root.toolbarButtonHeight
                     fontSize: root.toolbarGlyphSize
                     text: "󰅙"
@@ -1128,11 +1147,10 @@ BarWidget {
             Item {
                 id: editorFrame
                 width: parent.width
-                height: Style.space(650)
+                height: Math.min(Style.space(650), Math.max(Style.space(220), panelWindow.height - Style.space(300)))
                 visible: root.noteOpen && !!root.currentNote()
                 clip: true
                 readonly property bool bodyOverflows: editor.contentHeight > editorFlickable.height + 1
-                readonly property color bodyFadeColor: root.currentNoteColor
                 Rectangle {
                     anchors.fill: parent
                     radius: Style.spacing.labelGap
@@ -1170,10 +1188,10 @@ BarWidget {
                         text: root.currentNote() ? String(root.currentNote().text || "") : ""
                         width: editorFlickable.width
                         height: Math.max(editorFlickable.height, contentHeight)
-                        color: Commons.Color.menu.text
+                        color: root.currentNoteTextColor
                         font.family: Style.font.family
                         font.pixelSize: Style.font.body
-                        leftPadding: Style.space(12)
+                        leftPadding: root.currentNoteHasMarker ? Style.space(30) : Style.space(12)
                         rightPadding: Style.space(12)
                         topPadding: Style.space(10)
                         bottomPadding: Style.space(1)
@@ -1181,6 +1199,22 @@ BarWidget {
                         onCursorRectangleChanged: editorFlickable.ensureVisible(cursorRectangle)
                         onTextChanged: if (root.editingNote) root.updateCurrentText(text)
                     }
+                }
+                Text {
+                    id: markerArrow
+                    visible: root.currentNoteHasMarker
+                    text: "⚑"
+                    width: Style.space(24)
+                    height: Style.space(24)
+                    x: Style.space(3)
+                    y: editorFlickable.y + editor.positionToRectangle(root.markerPosition()).y - editorFlickable.contentY
+                        + (editor.positionToRectangle(root.markerPosition()).height - height) / 2
+                    z: 4
+                    color: "#35D07F"
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.title
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
                 }
                 Rectangle {
                     anchors.bottom: parent.bottom
@@ -1192,8 +1226,8 @@ BarWidget {
                     visible: editorFrame.bodyOverflows && editorFlickable.contentY + editorFlickable.height < editor.contentHeight - 1
                     gradient: Gradient {
                         GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 0.45; color: Qt.rgba(editorFrame.bodyFadeColor.r, editorFrame.bodyFadeColor.g, editorFrame.bodyFadeColor.b, 0.6) }
-                        GradientStop { position: 1.0; color: editorFrame.bodyFadeColor }
+                        GradientStop { position: 0.45; color: Qt.rgba(0, 0, 0, 0.55) }
+                        GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.82) }
                     }
                 }
                 Rectangle {
@@ -1205,8 +1239,8 @@ BarWidget {
                     z: 3
                     visible: editorFrame.bodyOverflows && editorFlickable.contentY > 1
                     gradient: Gradient {
-                        GradientStop { position: 0.0; color: editorFrame.bodyFadeColor }
-                        GradientStop { position: 0.55; color: Qt.rgba(editorFrame.bodyFadeColor.r, editorFrame.bodyFadeColor.g, editorFrame.bodyFadeColor.b, 0.6) }
+                        GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.82) }
+                        GradientStop { position: 0.55; color: Qt.rgba(0, 0, 0, 0.55) }
                         GradientStop { position: 1.0; color: "transparent" }
                     }
                 }
