@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -57,9 +58,15 @@ BarWidget {
         background: Rectangle {
             radius: 8
             antialiasing: true
-            color: !control.enabled ? "#111620" : (control.hovered || control.selected ? "#273650" : "#161d2a")
+            color: !control.enabled ? Util.alpha(Commons.Color.menu.text, 0.02)
+                : (control.down ? Style.pressedFillFor(Commons.Color.menu.text, Commons.Color.accent, Commons.Color.urgent)
+                : (control.hovered ? Style.hoverFillFor(Commons.Color.menu.text, Commons.Color.accent, Commons.Color.urgent)
+                : (control.selected ? Style.selectedFillFor(Commons.Color.menu.text, Commons.Color.accent, Commons.Color.urgent)
+                : Style.normalFillFor(Commons.Color.menu.text, Commons.Color.accent, Commons.Color.urgent))))
             border.width: 1
-            border.color: !control.enabled ? "#2b3547" : (control.hovered || control.selected ? "#abc7ff" : "#56688a")
+            border.color: !control.enabled ? Util.alpha(Commons.Color.menu.text, 0.15)
+                : (control.hovered || control.selected || control.down ? Commons.Color.accent
+                : Style.normalBorderFor(Commons.Color.menu.text, Commons.Color.accent, Commons.Color.urgent))
         }
     }
 
@@ -193,22 +200,38 @@ BarWidget {
         Quickshell.execDetached(["bash", "-c", "printf '%s' \"$1\" | wl-copy", "monote-copy", String(note.text || "")])
         setStatus("status.copied")
     }
+    function panelTargetX() {
+        var margin = Math.min(12, Math.max(0, (panelWindow.width - card.width) / 2))
+        return root.panelOnRight
+            ? Math.max(margin, panelWindow.width - card.width - margin)
+            : margin
+    }
+    function panelEntryX(targetX) {
+        var margin = 12
+        return targetX + card.width / 2 > panelWindow.width / 2
+            ? panelWindow.width + margin
+            : -card.width - margin
+    }
+    function openPanelWithSlide() {
+        panelWindow.openTargetX = panelTargetX()
+        panelWindow.cardX = panelEntryX(panelWindow.openTargetX)
+        slideIn.to = panelWindow.openTargetX
+        slideIn.restart()
+    }
     function openOtherSide() {
         if (!popupOpen) {
             popupOpen = true
             return
         }
 
-        sideMoveAnimation.stop()
-        var currentCard = Qt.rect(
-            popup.morphed(popup.morphFrom.x, popup.cardOrigin.x),
-            popup.morphed(popup.morphFrom.y, popup.cardOrigin.y),
-            popup.morphed(popup.morphFrom.width, popup.contentWidth),
-            popup.morphed(popup.morphFrom.height, popup.drawnHeight))
-        popup.morphFrom = currentCard
-        popup.morph = 0
         panelOnRight = !panelOnRight
-        sideMoveAnimation.start()
+        Qt.callLater(function() {
+            if (!root.popupOpen) return
+            panelWindow.openTargetX = root.panelTargetX()
+            slideIn.stop()
+            moveToOpenSide.to = panelWindow.openTargetX
+            moveToOpenSide.restart()
+        })
     }
     function invokeSync(mode) {
         if (busy) { setStatus("status.busy"); return }
@@ -556,65 +579,137 @@ BarWidget {
         }
     }
 
-    // KeyboardPanel follows its anchor along the bar. This anchor puts the
-    // panel at the screen's left edge while keeping it on the bar's window.
-    Item {
-        id: sideAnchor
-        parent: root.QsWindow.window ? root.QsWindow.window.contentItem : root
-        width: root.width
-        height: root.height
-        visible: false
-        x: root.panelOnRight || !root.QsWindow.window ? root.mapToItem(parent, 0, 0).x : 0
-        y: root.mapToItem(parent, 0, 0).y
-    }
+    // Match Qnowledge's floating PanelWindow layout and slide animations.
+    PanelWindow {
+        id: panelWindow
 
-    KeyboardPanel {
-        id: popup
-        anchorItem: root.panelOnRight ? root : sideAnchor
-        bar: root.bar
-        owner: popupOwner
-        open: root.popupOpen
-        focusTarget: !root.noteOpen && root.hostEditing ? hostInput : (root.noteOpen && root.editingNote && !root.inputYielded ? editor : null)
-        yielding: (!root.noteOpen && !root.hostEditing) || (root.noteOpen && (!root.editingNote || root.inputYielded))
-        padding: 2
-        contentWidth: popup.fittedContentWidth(Style.space(430))
-        contentHeight: popup.fittedContentHeight(content.implicitHeight)
+        screen: root.QsWindow.window && root.QsWindow.window.screen
+            ? root.QsWindow.window.screen
+            : Quickshell.screens[0]
+        visible: root.popupOpen
+        color: "transparent"
 
-        Column {
-            id: content
-            width: parent.width
-            spacing: Style.space(10)
+        anchors {
+            top: true
+            bottom: true
+            left: true
+            right: true
+        }
 
-            RowLayout {
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "monote"
+        WlrLayershell.keyboardFocus: visible && ((root.noteOpen && root.editingNote && !root.inputYielded) || (!root.noteOpen && root.hostEditing))
+            ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+        mask: Region { Region { item: card } }
+
+        property real cardX: -500
+        property real openTargetX: 12
+        property bool openingScheduled: false
+
+        onVisibleChanged: {
+            if (visible) {
+                moveToOpenSide.stop()
+                openingScheduled = true
+                Qt.callLater(function() {
+                    panelWindow.openingScheduled = false
+                    if (!panelWindow.visible || card.width <= 0 || panelWindow.width <= 0) return
+                    root.openPanelWithSlide()
+                })
+            } else {
+                slideIn.stop()
+                moveToOpenSide.stop()
+            }
+        }
+
+        onWidthChanged: {
+            if (visible && !openingScheduled && !slideIn.running && !moveToOpenSide.running) {
+                openTargetX = root.panelTargetX()
+                cardX = openTargetX
+            }
+        }
+
+        Rectangle {
+            id: card
+            width: Math.max(0, Math.min(480, panelWindow.width - 24) * 0.63)
+            height: Math.min((content.implicitHeight + 24) * 1.3, panelWindow.height - 48)
+            x: Math.min(panelWindow.cardX, Math.max(12, panelWindow.width - width - 12))
+            y: (parent.height - height) / 2
+            radius: 14
+            color: Commons.Color.menu.background
+            border.color: Commons.Color.menu.border
+            border.width: 1
+
+            Column {
+                id: content
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 12
+                spacing: Style.space(10)
+
+            ColumnLayout {
                 width: parent.width
                 spacing: Style.space(4)
                 Layout.topMargin: Style.space(2)
-                Text {
-                    visible: !root.noteOpen
-                    text: "󰺿"
-                    color: Commons.Color.accent
-                    font.family: Style.font.family
-                    font.pixelSize: Style.font.title
-                    Layout.alignment: Qt.AlignVCenter
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        visible: !root.noteOpen
+                        text: "󰺿"
+                        color: Commons.Color.accent
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.title
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                    Text {
+                        visible: !root.noteOpen
+                        textFormat: Text.PlainText
+                        text: strings.t("title")
+                        color: Commons.Color.popups.text
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.subtitle
+                        font.bold: true
+                        Layout.fillWidth: true
+                    }
+                    NoteButton {
+                        visible: !root.noteOpen
+                        text: "↹"
+                        fontSize: Style.font.title
+                        Layout.preferredWidth: Style.space(26)
+                        Layout.preferredHeight: Style.space(25)
+                        ToolTip.text: strings.t("switch_side")
+                        onClicked: root.openOtherSide()
+                    }
+                    NoteButton {
+                        visible: !root.noteOpen
+                        text: "󰋽"
+                        fontSize: Style.font.title
+                        Layout.preferredWidth: Style.space(26)
+                        Layout.preferredHeight: Style.space(25)
+                        ToolTip.text: strings.t("about")
+                        onClicked: root.aboutOpen = !root.aboutOpen
+                    }
+                    NoteButton {
+                        visible: !root.noteOpen
+                        Layout.preferredWidth: Style.space(26)
+                        Layout.preferredHeight: Style.space(25)
+                        fontSize: 12
+                        text: "×"
+                        ToolTip.text: strings.t("close")
+                        onClicked: root.close()
+                    }
                 }
-                Text {
-                    visible: !root.noteOpen
-                    textFormat: Text.PlainText
-                    text: strings.t("title")
-                    color: Commons.Color.popups.text
-                    font.family: Style.font.family
-                    font.pixelSize: Style.font.subtitle
-                    font.bold: true
-                }
-                Text {
-                    visible: !root.noteOpen
-                    textFormat: Text.PlainText
-                    text: "Server :"
-                    color: Commons.Color.popups.text
-                    font.family: Style.font.family
-                    font.pixelSize: Style.font.body
-                    Layout.alignment: Qt.AlignVCenter
-                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        visible: !root.noteOpen
+                        textFormat: Text.PlainText
+                        text: "Server :"
+                        color: Commons.Color.popups.text
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.body
+                        Layout.alignment: Qt.AlignVCenter
+                    }
                 TextField {
                     id: hostInput
                     visible: !root.noteOpen
@@ -634,16 +729,6 @@ BarWidget {
                         }
 
                     }
-                }
-                NoteButton {
-                    visible: !root.noteOpen
-                    Layout.preferredWidth: Style.space(26)
-                    Layout.preferredHeight: Style.space(25)
-                    fontSize: Style.font.title * 1.15
-                    text: "󰌷"
-                    ToolTip.text: strings.t("connect")
-                    enabled: !root.busy && root.host.trim().length > 0 && root.host.trim() !== root.connectedHost
-                    onClicked: root.invokeSync("connect")
                 }
                 NoteButton {
                     visible: !root.noteOpen
@@ -674,24 +759,6 @@ BarWidget {
                     ToolTip.text: strings.t("add_note")
                     onClicked: root.addNote()
                 }
-                NoteButton {
-                    visible: !root.noteOpen
-                    text: "󰋽"
-                    fontSize: Style.font.title
-                    Layout.preferredWidth: Style.space(26)
-                    Layout.preferredHeight: Style.space(25)
-                    ToolTip.text: strings.t("about")
-                    onClicked: root.aboutOpen = !root.aboutOpen
-                }
-                NoteButton {
-                    visible: !root.noteOpen
-                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                    Layout.preferredWidth: Style.space(26)
-                    Layout.preferredHeight: Style.space(25)
-                    fontSize: 12
-                    text: "×"
-                    ToolTip.text: strings.t("close")
-                    onClicked: root.close()
                 }
             }
 
@@ -788,7 +855,7 @@ BarWidget {
             Item {
                 id: notesListFrame
                 width: parent.width
-                height: Math.min(Math.max(notesList.contentHeight, Style.space(2)), Style.space(500))
+                height: Math.min(Math.max(notesList.contentHeight, Style.space(2)), Style.space(650))
                 visible: !root.noteOpen && root.visibleNotes().length > 0
                 clip: true
                 ListView {
@@ -801,7 +868,7 @@ BarWidget {
                         required property var modelData
                         required property int index
                         width: notesList.width
-                        height: Style.space(70)
+                        height: Style.space(91)
                         radius: Style.spacing.labelGap
                         color: modelData.color || root.palette[1]
                         border.width: root.currentNote() && root.currentNote().id === modelData.id ? 2 : 0
@@ -821,7 +888,7 @@ BarWidget {
                                     elide: Text.ElideRight
                                     textFormat: Text.PlainText
                                     text: String(modelData.text || "").split("\n")[0] || strings.t("new_note")
-                                    color: "#F1F3F7"
+                                    color: Commons.Color.menu.text
                                     font.family: Style.font.family
                                     font.pixelSize: Style.font.body
                                     font.bold: true
@@ -833,7 +900,7 @@ BarWidget {
                                     font.family: Style.font.family
                                     font.pixelSize: Style.font.title * 1.3
                                     style: Text.Outline
-                                    styleColor: "#A0000000"
+                                    styleColor: Commons.Color.menu.background
                                     ToolTip.text: strings.t("pinned")
                                 }
                             }
@@ -841,7 +908,7 @@ BarWidget {
                                 width: parent.width
                                 textFormat: Text.PlainText
                                 text: String(modelData.text || "").split("\n").slice(1).join("\n").trim() || strings.t("open_note_hint")
-                                color: "#C4CBD6"
+                                color: Util.alpha(Commons.Color.menu.text, 0.8)
                                 font.family: Style.font.family
                                 font.pixelSize: Style.font.caption
                                 wrapMode: Text.Wrap
@@ -1061,11 +1128,11 @@ BarWidget {
             Item {
                 id: editorFrame
                 width: parent.width
-                height: Style.space(500)
+                height: Style.space(650)
                 visible: root.noteOpen && !!root.currentNote()
                 clip: true
                 readonly property bool bodyOverflows: editor.contentHeight > editorFlickable.height + 1
-                readonly property color bodyFadeColor: "#14161A"
+                readonly property color bodyFadeColor: root.currentNoteColor
                 Rectangle {
                     anchors.fill: parent
                     radius: Style.spacing.labelGap
@@ -1086,7 +1153,7 @@ BarWidget {
                         contentItem: Rectangle {
                             implicitWidth: Style.space(5)
                             radius: width / 2
-                            color: Qt.tint(root.currentNoteColor, Qt.rgba(1, 1, 1, 0.35))
+                            color: Qt.tint(root.currentNoteColor, Util.alpha(Commons.Color.menu.text, 0.35))
                             opacity: 0.9
                         }
                     }
@@ -1103,7 +1170,7 @@ BarWidget {
                         text: root.currentNote() ? String(root.currentNote().text || "") : ""
                         width: editorFlickable.width
                         height: Math.max(editorFlickable.height, contentHeight)
-                        color: "#D3D3D3"
+                        color: Commons.Color.menu.text
                         font.family: Style.font.family
                         font.pixelSize: Style.font.body
                         leftPadding: Style.space(12)
@@ -1176,19 +1243,26 @@ BarWidget {
                 }
             }
         }
+        }
     }
 
-    // Match QNote's eased slide when moving an already-open panel to the
-    // opposite side. KeyboardPanel uses this morph to interpolate its card.
+    // Match Qnowledge's slide-in and slide-across animations.
     NumberAnimation {
-        id: sideMoveAnimation
-        target: popup
-        property: "morph"
-        from: 0
-        to: 1
-        duration: Style.duration(220)
-        easing.type: Easing.Bezier
-        easing.bezierCurve: Style.easeOut
+        id: slideIn
+        target: panelWindow
+        property: "cardX"
+        to: panelWindow.openTargetX
+        duration: 300
+        easing.type: Easing.OutCubic
+    }
+
+    NumberAnimation {
+        id: moveToOpenSide
+        target: panelWindow
+        property: "cardX"
+        to: panelWindow.openTargetX
+        duration: 300
+        easing.type: Easing.OutCubic
     }
 
     Component.onCompleted: initProcess.running = true

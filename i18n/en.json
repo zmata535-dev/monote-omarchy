@@ -11,6 +11,7 @@
   "server.placeholder": "Monote Server IP",
   "server.short_placeholder": "Server IP",
   "discover": "Discover",
+  "switch_side": "Switch side",
   "connect": "Connect",
   "refresh": "Refresh notes",
   "replace": "Replace",
