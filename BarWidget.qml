@@ -11,7 +11,7 @@ import qs.Ui
 BarWidget {
     id: root
 
-    moduleName: "monote"
+    moduleName: "io.github.zmata535-dev.monote"
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
     property bool popupOpen: false
@@ -239,7 +239,7 @@ BarWidget {
     function copyCurrentNote() {
         var note = currentNote()
         if (!note) return
-        Quickshell.execDetached(["bash", "-c", "printf '%s' \"$1\" | wl-copy", "monote-copy", String(note.text || "")])
+        Quickshell.execDetached(["bash", "-c", "printf '%s' \"$1\" | wl-copy", "io.github.zmata535-dev.monote-copy", String(note.text || "")])
         setStatus("status.copied")
     }
     function panelTargetX() {
@@ -497,7 +497,7 @@ BarWidget {
     }
 
     IpcHandler {
-        target: "monote"
+        target: "io.github.zmata535-dev.monote"
         function open(): void { root.popupOpen = true }
         function close(): void { root.close() }
         function openOtherSide(): void { root.openOtherSide() }
@@ -684,7 +684,7 @@ BarWidget {
         }
 
         WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "monote"
+        WlrLayershell.namespace: "io.github.zmata535-dev.monote"
         WlrLayershell.keyboardFocus: visible && ((root.noteOpen && ((root.editingNote && !root.inputYielded) || editor.contextMenuOpen)) || (!root.noteOpen && root.hostEditing))
             ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
         mask: Region { Region { item: card } }
