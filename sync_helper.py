@@ -109,7 +109,7 @@ def _check_health(ip, port=DEFAULT_HTTP_PORT, timeout=0.35):
         with urllib.request.urlopen(req, timeout=1.2) as response:
             raw = response.read(4096)
         info = json.loads(raw.decode("utf-8"))
-        if info.get("app") == "io.github.zmata535-dev.monote":
+        if info.get("app") in ("monote", "io.github.zmata535-dev.monote"):
             return {"ip": ip, "port": port, "device": str(info.get("device", "Monote Server"))[:128]}
     except Exception:
         return None
@@ -165,7 +165,7 @@ def discover():
                 beacon = json.loads(data.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 continue
-            if beacon.get("app") == "io.github.zmata535-dev.monote" and beacon.get("kind") == "host":
+            if beacon.get("app") in ("monote", "io.github.zmata535-dev.monote") and beacon.get("kind") == "host":
                 try:
                     port = int(beacon.get("port", DEFAULT_HTTP_PORT))
                 except (TypeError, ValueError):
@@ -213,7 +213,7 @@ def request(host, port, push=False, notes=None):
     if len(raw) > MAX_RESPONSE:
         raise RuntimeError("Server response is too large.")
     result = json.loads(raw.decode("utf-8"))
-    if result.get("app") != "io.github.zmata535-dev.monote" or not isinstance(result.get("notes"), list):
+    if result.get("app") not in ("monote", "io.github.zmata535-dev.monote") or not isinstance(result.get("notes"), list):
         raise RuntimeError("Server returned an invalid Monote response.")
     return result["notes"]
 
